@@ -134,34 +134,52 @@ function checkEmailReplies() {
     var cfg = deps.cfg;
     var processedLabel = getOrCreateLabel_(cfg.processedLabel);
     var rejectedLabel = getOrCreateLabel_(cfg.rejectedLabel);
-    var query = 'in:inbox newer_than:2d -label:"' + cfg.processedLabel + '" -label:"' + cfg.rejectedLabel + '" subject:Save365';
+    // Narrow strictly to Save365 reminder/summary threads (ignores GitHub/Supabase/Cloudflare emails).
+    // Do NOT exclude Save365/Processed threads — new replies arrive on the same thread!
+    // Per-message idempotency is strictly enforced by processed_emails (user_id, gmail_message_id).
+    var query = 'newer_than:2d subject:("Save365 Daily Reminder" OR "Save365 Evening Check-in" OR "Save365 Weekly Summary" OR "Save365 Monthly Summary")';
     var threads = GmailApp.search(query, 0, 20);
-    var selfEmail = String(Session.getActiveUser().getEmail() || '').toLowerCase();
+    var summary = { threadsFound: threads.length, repliesInspected: 0, outcomes: [] };
 
     for (var i = 0; i < threads.length; i++) {
       var thread = threads[i];
       var messages = thread.getMessages();
       var threadHadRejection = false;
+      var threadHadReply = false;
 
       for (var j = 0; j < messages.length; j++) {
         var msg = messages[j];
         var fromHeader = msg.getFrom();
-        var sender = Save365EmailParser.extractSenderEmail(fromHeader);
+        var subject = String(msg.getSubject() || '').trim();
+        var inReplyTo = msg.getHeader('In-Reply-To') || '';
+        var parsedSender = Save365EmailParser.extractSenderEmail(fromHeader);
 
-        // Skip our own outbound reminder messages (unless single-mailbox mode is explicitly configured)
-        if (sender && sender === selfEmail && msg.getSubject().indexOf('Re:') !== 0) {
+        // Skip our own initial outbound notification messages (no Re: and no In-Reply-To)
+        // without needing extra `userinfo.email` OAuth scope.
+        if (!/^re:/i.test(subject) && !inReplyTo && /^Save365 (Daily Reminder|Evening Check-in|Weekly Summary|Monthly Summary|Milestone Unlocked)/i.test(subject)) {
           continue;
         }
+
+        threadHadReply = true;
+        summary.repliesInspected += 1;
 
         var outcome = Save365Core.processIncomingMessage({
           gmailMessageId: msg.getId(),
           gmailThreadId: thread.getId(),
           fromHeader: fromHeader,
           authResultsHeader: msg.getHeader('Authentication-Results') || '',
-          inReplyToHeader: msg.getHeader('In-Reply-To') || '',
+          inReplyToHeader: inReplyTo,
           referencesHeader: msg.getHeader('References') || '',
           plainBody: msg.getPlainBody() || ''
         }, deps);
+
+        summary.outcomes.push({
+          status: outcome.status,
+          reason: outcome.reason || outcome.action || '',
+          senderMatchedAuthorized: Boolean(parsedSender && parsedSender === cfg.authorizedUserEmail),
+          hasInReplyTo: Boolean(inReplyTo),
+          candidateAmounts: outcome.candidateAmounts || []
+        });
 
         if (outcome.status === 'rejected') {
           threadHadRejection = true;
@@ -170,10 +188,11 @@ function checkEmailReplies() {
 
       if (threadHadRejection) {
         thread.addLabel(rejectedLabel);
-      } else {
+      } else if (threadHadReply) {
         thread.addLabel(processedLabel);
       }
     }
+    Logger.log(JSON.stringify(summary, null, 2));
   } finally {
     lock.releaseLock();
   }

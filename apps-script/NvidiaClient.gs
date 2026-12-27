@@ -24,13 +24,15 @@ var Save365NvidiaClient = (function () {
     { pattern: /llama-3\.[123]-8b-instruct/i, score: 100 },
     { pattern: /gemma-2-9b-it/i, score: 95 },
     { pattern: /gemma-3/i, score: 93 },
-    { pattern: /qwen2\.5-7b-instruct|qwen.*7b.*instruct/i, score: 92 },
-    { pattern: /mistral-7b-instruct/i, score: 85 },
+    { pattern: /qwen2\.5-7b-instruct|qwen.*(7b|8b|4b|9b)/i, score: 92 },
+    { pattern: /mistral-7b-instruct|ministral|mistral-small/i, score: 85 },
     { pattern: /phi-3.*mini|phi-4.*mini/i, score: 80 },
+    { pattern: /nemotron.*(mini|nano|super|4b|8b|9b|12b)/i, score: 78 },
+    { pattern: /llama-3|llama-4|gemma|qwen|mistral|phi-|nemotron|deepseek|glm|gpt-oss/i, score: 60 },
     { pattern: /instruct|chat/i, score: 50 }
   ];
 
-  var EXCLUDE_PATTERNS = /(embed|rerank|vision|vlm|clip|whisper|tts|asr|audio|guard|safety|reward|vila|cosmos|sdxl|flux|deplot|parse|ocr|neva|paligemma)/i;
+  var EXCLUDE_PATTERNS = /(embed|rerank|vision|vlm|clip|whisper|tts|asr|audio|guard|safety|reward|vila|cosmos|sdxl|flux|diffusion|deplot|parse|ocr|neva|paligemma|translate|riva)/i;
 
   function scoreModelCandidate(modelId) {
     var id = String(modelId || '');
@@ -42,8 +44,8 @@ var Save365NvidiaClient = (function () {
       }
     }
     // Slight preference for smaller parameter counts (fast & free-tier friendly)
-    if (/(3b|4b|7b|8b|9b)/i.test(id)) score += 10;
-    if (/(70b|405b|123b|340b)/i.test(id)) score -= 30;
+    if (/(3b|4b|7b|8b|9b|nano|mini|lite|flash|small)/i.test(id)) score += 10;
+    if (/(70b|120b|123b|235b|340b|405b|671b)/i.test(id)) score -= 30;
     return score;
   }
 
@@ -93,12 +95,16 @@ var Save365NvidiaClient = (function () {
     }
 
     var payload = JSON.parse(res.getContentText() || '{}');
+    var allDiscoveredIds = (payload.data || [])
+      .map(function (m) { return typeof m === 'string' ? m : (m && m.id ? m.id : ''); })
+      .filter(Boolean)
+      .sort();
     var ranked = rankModels(payload.data || []);
     var probeResults = [];
     var selected = null;
 
-    // Probe top 5 lightweight candidates to verify actual chat endpoint availability
-    var limit = Math.min(ranked.length, 5);
+    // Probe top 8 lightweight candidates to verify actual chat endpoint availability
+    var limit = Math.min(ranked.length, 8);
     for (var i = 0; i < limit; i++) {
       var candidate = ranked[i].id;
       var probe = probeModelEndpoint(cfg, candidate, httpFetch);
@@ -112,9 +118,10 @@ var Save365NvidiaClient = (function () {
     return {
       ok: Boolean(selected),
       selectedModel: selected,
-      totalDiscovered: (payload.data || []).length,
+      totalDiscovered: allDiscoveredIds.length,
       rankedTop10: ranked.slice(0, 10),
-      probeResults: probeResults
+      probeResults: probeResults,
+      allDiscoveredIds: allDiscoveredIds
     };
   }
 
@@ -300,7 +307,7 @@ var Save365NvidiaClient = (function () {
             { role: 'user', content: userPrompt }
           ],
           temperature: 0,
-          max_tokens: 180
+          max_tokens: 400
         })
       });
 
@@ -381,18 +388,19 @@ var Save365NvidiaClient = (function () {
             }
           ],
           temperature: 0.5,
-          max_tokens: 45
+          max_tokens: 180
         })
       });
       if (res.getResponseCode() !== 200) return fallback;
       var data = JSON.parse(res.getContentText() || '{}');
-      var line = String(
+      var rawContent =
         data && data.choices && data.choices[0] && data.choices[0].message
           ? data.choices[0].message.content
-          : ''
-      ).trim().replace(/^["']|["']$/g, '');
-      // Reject empty, overly long, or number-hallucinating outputs
-      if (!line || line.length > 140 || /\d|₹/.test(line)) {
+          : '';
+      if (typeof rawContent !== 'string') return fallback;
+      var line = rawContent.trim().replace(/^["']|["']$/g, '');
+      // Reject empty, null-ish, overly long, or number-hallucinating outputs
+      if (!line || /^(null|undefined|none)$/i.test(line) || line.length > 140 || /\d|₹/.test(line)) {
         return fallback;
       }
       return line;

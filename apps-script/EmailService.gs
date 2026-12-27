@@ -89,7 +89,7 @@ var Save365EmailService = (function () {
     var safeName = String(name || 'Saver');
     var subject = 'Save365 Daily Reminder — Suggesting ' + formatINR(suggestedAmount);
     var lines = [
-      'Good morning, ' + safeName + '! 💰',
+      'Good morning, ' + safeName + '! \uD83D\uDCB0',
       '',
       "Today's suggested saving is " + formatINR(suggestedAmount) + '.',
       '',
@@ -115,7 +115,7 @@ var Save365EmailService = (function () {
     var formatted = recordedAmounts.map(formatINR).join(', ');
     var subject = 'Save365 Confirmed — Saved ' + formatted;
     var lines = [
-      'Awesome work, ' + String(name || 'Saver') + '! ✅',
+      'Awesome work, ' + String(name || 'Saver') + '! \u2705',
       '',
       'Recorded ' + formatted + ' in Save365.',
       '',
@@ -125,7 +125,7 @@ var Save365EmailService = (function () {
       'Streak: ' + stats.dailyStreak + (stats.dailyStreak === 1 ? ' day' : ' days')
     ];
     if (newlyCrossedMilestones && newlyCrossedMilestones.length > 0) {
-      lines.push('', 'Milestone reached: ' + newlyCrossedMilestones.join('%, ') + '%! 🎉');
+      lines.push('', 'Milestone reached: ' + newlyCrossedMilestones.join('%, ') + '%! \uD83C\uDF89');
     }
     if (webAppUrl) lines.push('', 'View board: ' + webAppUrl);
     return { subject: subject, body: lines.join('\n') };

@@ -120,12 +120,18 @@ test('classifyReply blocks hallucinated amounts and safety-critical AI overrides
   assert.equal(resAmb.intent, 'ambiguous');
 });
 
-test('generateMotivationLine rejects outputs that hallucinate rupee amounts or numbers', () => {
+test('generateMotivationLine rejects null content (reasoning-model exhaustion) and number hallucinations', () => {
   const cfg = {
     nvidiaApiKey: 'test-placeholder',
     nvidiaBaseUrl: 'https://integrate.api.nvidia.com/v1',
     nvidiaModel: 'meta/llama-3.1-8b-instruct'
   };
+  const nullContent = Nvidia.generateMotivationLine('daily_morning', { dailyStreak: 4 }, cfg, () =>
+    mockRes(200, { choices: [{ message: { content: null, reasoning_content: 'thinking...' } }] })
+  );
+  assert.notEqual(nullContent.toLowerCase(), 'null');
+  assert.ok(nullContent.length > 10);
+
   const bad = Nvidia.generateMotivationLine('daily_morning', { dailyStreak: 4 }, cfg, () =>
     mockRes(200, { choices: [{ message: { content: 'You have saved ₹99,999 already!' } }] })
   );

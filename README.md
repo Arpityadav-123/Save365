@@ -79,6 +79,6 @@ Open `http://localhost:8080`. Local gitignored `js/config.js` switches between D
 | Supabase schema & RLS verification | **Applied & verified** | `schema.sql` committed; `rls_verification.sql` completed `PASS [0]`–`PASS [7]` with `ROLLBACK;` |
 | Multi-session concurrency test | **Pending** | Single SQL Editor run cannot prove `pg_advisory_xact_lock` across 2 concurrent sessions |
 | Google Apps Script & Gmail automation | **Pending user setup (OFF)** | Paste `apps-script/` files + Script Properties with `SAVE365_AUTOMATION_ENABLED=false`; auto-deposits remain blocked until trusted provenance exists |
-| NVIDIA NIM model discovery | **Pending user run** | Run `discoverAndPrintNvidiaModels()` after adding `NVIDIA_API_KEY` in Script Properties |
+| NVIDIA NIM model discovery & live calls | **Verified HTTP 200** | Live probe selected `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (33 discovered; `gemma-3-4b-it`/`12b-it` returned 404). Reasoning model token-budget behavior untested on real replies; deterministic fallback active. |
 
 See [docs/SETUP_AND_SECURITY.md](docs/SETUP_AND_SECURITY.md) for full setup, security boundaries, scheduler timing jitter (±15 min), and Gmail/DB crash-ambiguity notes (exactly-once email delivery is not guaranteed).
