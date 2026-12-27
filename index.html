@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#15803d">
+  <meta name="description" content="Save365 — 365 Days Savings Challenge tracker (₹1 to ₹365, target ₹66,795).">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self';">
+  <title>Save365 — 365 Days Savings Challenge</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
+  <link rel="apple-touch-icon" href="./assets/icon-192.png">
+  <link rel="stylesheet" href="./css/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">₹</span>
+        <div>
+          <h1 class="brand-title">Save365</h1>
+          <p class="brand-subtitle">365 Days Savings Challenge</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="mode-badge" class="badge badge-demo" title="Using local synthetic demo data">Demo Data</span>
+        <button id="install-btn" class="btn btn-ghost btn-sm hidden" type="button">Install App</button>
+      </div>
+    </header>
+
+    <!-- Desktop / Tablet inline navigation (bottom bar on mobile) -->
+    <nav class="nav-bar" aria-label="Primary navigation">
+      <button class="nav-btn is-active" type="button" data-screen="home" aria-current="page">
+        <span class="nav-icon" aria-hidden="true">▦</span>
+        <span>Home</span>
+      </button>
+      <button class="nav-btn" type="button" data-screen="history">
+        <span class="nav-icon" aria-hidden="true">☰</span>
+        <span>History</span>
+      </button>
+      <button class="nav-btn" type="button" data-screen="settings">
+        <span class="nav-icon" aria-hidden="true">⚙</span>
+        <span>Settings</span>
+      </button>
+    </nav>
+
+    <!-- Inline status toast / feedback banner -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Main Content: Exactly Three Screens -->
+    <main class="main-content">
+      <!-- SCREEN 1: HOME -->
+      <section id="screen-home" class="screen is-active" aria-labelledby="home-heading">
+        <h2 id="home-heading" class="sr-only">Home</h2>
+
+        <!-- Pending Email Confirmations (shown ONLY when unverified email replies await approval) -->
+        <div id="pending-confirmations-card" class="card hidden" role="region" aria-label="Pending email confirmations">
+          <div class="card-head">
+            <span class="card-title">Confirm Unverified Email Replies</span>
+            <span class="badge badge-demo">Action Needed</span>
+          </div>
+          <p class="muted tiny">These email replies lacked aligned sender/thread verification, so nothing was auto-recorded.</p>
+          <div id="pending-confirmations-list"></div>
+        </div>
+
+        <!-- Summary KPI Cards -->
+        <div class="stats-grid" id="stats-grid">
+          <div class="card stat-card stat-primary">
+            <span class="stat-label">Total Saved</span>
+            <strong class="stat-value" id="stat-total">₹0</strong>
+            <span class="stat-meta" id="stat-target">of ₹66,795 target</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">Remaining</span>
+            <strong class="stat-value" id="stat-remaining">₹66,795</strong>
+            <span class="stat-meta" id="stat-pct">0% complete</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">Completed</span>
+            <strong class="stat-value" id="stat-completed">0 / 365</strong>
+            <span class="stat-meta" id="stat-pending">365 pending</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">Daily Streak</span>
+            <strong class="stat-value" id="stat-streak">0 days</strong>
+            <span class="stat-meta" id="stat-today">Today: ₹0</span>
+          </div>
+        </div>
+
+        <!-- Progress Bar with Milestones -->
+        <div class="card progress-card">
+          <div class="card-head">
+            <span class="card-title">Challenge Progress</span>
+            <span id="progress-label" class="mono-strong">0.00%</span>
+          </div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+          <div class="milestone-row" id="milestone-row" aria-label="Milestones"></div>
+        </div>
+
+        <!-- Suggested Amount & Quick Deposit -->
+        <div class="action-grid">
+          <div class="card suggest-card">
+            <div class="card-head">
+              <span class="card-title">Suggested Amount</span>
+              <div class="mode-pills" role="group" aria-label="Selection mode">
+                <button type="button" class="pill" data-mode="sequential">Sequential</button>
+                <button type="button" class="pill" data-mode="random">Random</button>
+                <button type="button" class="pill" data-mode="manual">Manual</button>
+              </div>
+            </div>
+
+            <div class="suggest-body">
+              <div>
+                <div class="suggest-amount" id="suggested-amount">₹1</div>
+                <p class="muted small" id="suggested-caption">Smallest pending amount in your challenge.</p>
+              </div>
+              <div class="suggest-buttons">
+                <button type="button" id="complete-suggested-btn" class="btn btn-primary">Save Now</button>
+                <button type="button" id="reroll-btn" class="btn btn-secondary btn-sm">Pick Another</button>
+              </div>
+            </div>
+
+            <form id="manual-deposit-form" class="manual-form" novalidate>
+              <label class="sr-only" for="manual-amount-input">Amount in rupees (1 to 365)</label>
+              <input id="manual-amount-input" type="number" min="1" max="365" step="1" inputmode="numeric" placeholder="Amount ₹1–365" required>
+              <label class="sr-only" for="manual-date-input">Deposit date</label>
+              <input id="manual-date-input" type="date" required>
+              <label class="sr-only" for="manual-note-input">Optional note</label>
+              <input id="manual-note-input" type="text" maxlength="120" placeholder="Note (optional)">
+              <button type="submit" class="btn btn-primary">Add Deposit</button>
+            </form>
+            <p class="muted tiny">Multiple deposits on the same day are allowed. Each ₹1–₹365 amount can be completed only once.</p>
+          </div>
+
+          <!-- Monthly Savings Activity Calendar -->
+          <div class="card calendar-card">
+            <div class="card-head">
+              <div>
+                <span class="card-title">Daily Activity</span>
+                <p class="muted tiny" id="calendar-summary">0 active days · ₹0</p>
+              </div>
+              <div class="cal-nav">
+                <button type="button" id="cal-prev-btn" class="icon-btn" aria-label="Previous month">‹</button>
+                <span id="calendar-month-label" class="cal-label">—</span>
+                <button type="button" id="cal-next-btn" class="icon-btn" aria-label="Next month">›</button>
+              </div>
+            </div>
+            <div class="cal-weekdays" aria-hidden="true">
+              <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+            </div>
+            <div id="calendar-grid" class="cal-grid" role="grid" aria-label="Monthly savings calendar"></div>
+            <div id="calendar-day-detail" class="cal-detail muted small">Tap any day to see saved amounts.</div>
+          </div>
+        </div>
+
+        <!-- Interactive 365-Amount Challenge Board -->
+        <div class="card board-card">
+          <div class="card-head board-head">
+            <div>
+              <span class="card-title">365-Amount Challenge Board</span>
+              <p class="muted tiny">Tap any pending amount to record it immediately, or tap a green tile to inspect.</p>
+            </div>
+            <div class="board-controls">
+              <div class="filter-pills" role="group" aria-label="Filter amounts">
+                <button type="button" class="pill is-active" data-filter="all">All</button>
+                <button type="button" class="pill" data-filter="pending">Pending</button>
+                <button type="button" class="pill" data-filter="completed">Completed</button>
+              </div>
+            </div>
+          </div>
+          <div class="legend" aria-hidden="true">
+            <span><i class="swatch swatch-pending"></i> Pending</span>
+            <span><i class="swatch swatch-suggested"></i> Suggested</span>
+            <span><i class="swatch swatch-done"></i> Completed</span>
+          </div>
+          <div id="challenge-board" class="board-grid" role="list" aria-label="Amounts from ₹1 to ₹365"></div>
+          <div id="tile-inspector" class="tile-inspector hidden" role="region" aria-label="Selected tile details"></div>
+        </div>
+      </section>
+
+      <!-- SCREEN 2: HISTORY -->
+      <section id="screen-history" class="screen" aria-labelledby="history-heading">
+        <div class="screen-header">
+          <div>
+            <h2 id="history-heading">Savings History</h2>
+            <p id="history-subtitle" class="muted small">Date-wise deposit log with Website and Email sources.</p>
+          </div>
+          <div class="history-actions">
+            <select id="history-source-filter" aria-label="Filter by source">
+              <option value="all">All Sources</option>
+              <option value="website">Website</option>
+              <option value="email">Email</option>
+            </select>
+            <button type="button" id="export-csv-btn" class="btn btn-secondary btn-sm">Export CSV</button>
+          </div>
+        </div>
+
+        <div id="history-list" class="history-list"></div>
+
+        <!-- Edit Deposit Modal (inline sheet) -->
+        <div id="edit-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+          <div class="modal-backdrop" data-close-modal="true"></div>
+          <div class="modal-card">
+            <h3 id="edit-modal-title">Edit Deposit</h3>
+            <p class="muted small">Change this entry to another pending ₹1–₹365 amount or date.</p>
+            <form id="edit-deposit-form" novalidate>
+              <input type="hidden" id="edit-deposit-id">
+              <label class="field">
+                <span>Amount (₹1–₹365)</span>
+                <input id="edit-amount-input" type="number" min="1" max="365" step="1" required>
+              </label>
+              <label class="field">
+                <span>Date</span>
+                <input id="edit-date-input" type="date" required>
+              </label>
+              <label class="field">
+                <span>Note</span>
+                <input id="edit-note-input" type="text" maxlength="200">
+              </label>
+              <p id="edit-error" class="form-error hidden" role="alert" aria-live="assertive"></p>
+              <div class="modal-actions">
+                <button type="button" class="btn btn-ghost" id="cancel-edit-btn">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save Changes</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Activity Log -->
+        <details class="card activity-card">
+          <summary class="card-title">Activity Log</summary>
+          <p class="muted tiny">Audit trail of website, email, and reminder events.</p>
+          <ul id="activity-log-list" class="activity-list"></ul>
+        </details>
+      </section>
+
+      <!-- SCREEN 3: SETTINGS -->
+      <section id="screen-settings" class="screen" aria-labelledby="settings-heading">
+        <div class="screen-header">
+          <div>
+            <h2 id="settings-heading">Settings</h2>
+            <p class="muted small">Configure your challenge start date, email address, and reminder schedule.</p>
+          </div>
+        </div>
+
+        <form id="settings-form" class="card settings-card" novalidate>
+          <div class="settings-section">
+            <h3>Profile &amp; Challenge</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Display Name</span>
+                <input id="set-name" type="text" maxlength="60" placeholder="Arpit" required>
+              </label>
+              <label class="field">
+                <span>Email Address</span>
+                <input id="set-email" type="email" maxlength="254" placeholder="you@example.com" required>
+                <small class="muted tiny">Authorized sender for two-way Gmail replies.</small>
+              </label>
+              <label class="field">
+                <span>Challenge Start Date</span>
+                <input id="set-start-date" type="date" required>
+              </label>
+              <label class="field">
+                <span>Default Amount Selection</span>
+                <select id="set-mode">
+                  <option value="sequential">Sequential (smallest pending first)</option>
+                  <option value="random">Random pending amount</option>
+                  <option value="manual">Manual choice</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3>Email Reminders (IST)</h3>
+            <label class="toggle-row">
+              <span>
+                <strong>Daily Morning Reminder</strong>
+                <small class="muted">Approx. 10:30 AM IST with suggested amount &amp; progress</small>
+              </span>
+              <input id="rem-morning" type="checkbox">
+            </label>
+            <label class="toggle-row">
+              <span>
+                <strong>Evening Nudge</strong>
+                <small class="muted">Approx. 9:00 PM IST — only if nothing saved that day</small>
+              </span>
+              <input id="rem-evening" type="checkbox">
+            </label>
+            <label class="toggle-row">
+              <span>
+                <strong>Weekly Progress Summary</strong>
+                <small class="muted">Sunday approx. 8:00 PM IST</small>
+              </span>
+              <input id="rem-weekly" type="checkbox">
+            </label>
+            <label class="toggle-row">
+              <span>
+                <strong>Monthly Savings Summary</strong>
+                <small class="muted">Last day of each month, approx. 8:30 PM IST</small>
+              </span>
+              <input id="rem-monthly" type="checkbox">
+            </label>
+            <label class="toggle-row">
+              <span>
+                <strong>Milestone Notifications</strong>
+                <small class="muted">Celebrate 10%, 25%, 50%, 75%, and 100% progress</small>
+              </span>
+              <input id="rem-milestones" type="checkbox">
+            </label>
+            <p class="muted tiny">Google Apps Script time-driven triggers run within roughly ±15 minutes of the target time. Reply polling runs every 5 minutes.</p>
+          </div>
+
+          <div class="settings-actions">
+            <button type="submit" class="btn btn-primary">Save Settings</button>
+          </div>
+        </form>
+
+        <div class="card status-card">
+          <h3>Data &amp; Connection</h3>
+          <p class="muted small" id="connection-summary">Running locally in Demo Mode with synthetic data stored in your browser. No emails are sent and no cloud database is connected.</p>
+          <div class="data-actions">
+            <button type="button" id="export-json-btn" class="btn btn-secondary btn-sm">Download Backup (JSON)</button>
+            <button type="button" id="reset-demo-btn" class="btn btn-danger-outline btn-sm hidden">Reset Demo Data</button>
+            <button type="button" id="signout-btn" class="btn btn-danger-outline btn-sm hidden">Sign Out</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Auth Gate (shown ONLY in live Supabase mode when not authenticated) -->
+    <div id="auth-gate" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-card">
+        <h2 id="auth-title">Sign in to Save365</h2>
+        <p class="muted small">Your savings data is private and protected by Supabase Row Level Security.</p>
+        <form id="auth-form" novalidate>
+          <label class="field">
+            <span>Email Address</span>
+            <input id="auth-email" type="email" autocomplete="email" required>
+          </label>
+          <label class="field">
+            <span>Password (optional for magic link)</span>
+            <input id="auth-password" type="password" autocomplete="current-password">
+          </label>
+          <div class="modal-actions">
+            <button type="button" id="auth-magic-btn" class="btn btn-secondary">Send Magic Link</button>
+            <button type="submit" class="btn btn-primary">Sign In</button>
+          </div>
+        </form>
+        <p id="auth-status" class="muted small"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Safe public defaults, overridden by local gitignored js/config.js -->
+  <script src="./js/config.example.js"></script>
+  <script src="./js/config.js"></script>
+  <script src="./js/domain.js"></script>
+  <script src="./js/storage.js"></script>
+  <script src="./js/ui.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

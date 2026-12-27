@@ -1,0 +1,137 @@
+# Save365 — Setup, Permissions, Security & Limitations
+
+This guide lists every manual step required to take the local Save365 build live using **only free-tier services**. No secrets belong in this repository or in frontend files.
+
+---
+
+## 1. Security Boundary Summary
+
+| Secret / Config | Where It Lives | Allowed in Frontend / Git? |
+| --- | --- | --- |
+| `SUPABASE_URL` | Frontend public config + Apps Script Properties | Yes (public URL) |
+| `SUPABASE_ANON_KEY` | Frontend public config | Yes (public publishable `sb_publishable_...` or legacy `anon` key ONLY; RLS protects every row) |
+| `SUPABASE_SERVICE_ROLE_KEY` | **Apps Script Script Properties ONLY** | **NEVER** (do not rely on client-side checks to prevent disclosure!) |
+
+> Note on client-side key sanity check: `js/storage.js` performs a best-effort check rejecting `sb_secret_*` prefixes and legacy JWTs whose payload has `role: "service_role"`, **solely as an accidental-misconfiguration guard**. It cannot reliably detect arbitrary secret formats — never place secret or service-role credentials in frontend code or public repositories.
+| `NVIDIA_API_KEY` | **Apps Script Script Properties ONLY** | **NEVER** |
+| `AUTHORIZED_USER_ID` | Apps Script Script Properties | No (keep private) |
+| `AUTHORIZED_USER_EMAIL` | Apps Script Script Properties | No (keep private) |
+
+> `js/config.js` is already listed in `.gitignore`. Keep real values out of git history.
+
+---
+
+## 2. Supabase Free-Tier Setup
+
+1. Create a free project at Supabase (PostgreSQL 15+).
+2. Open **SQL Editor** and run [supabase/schema.sql](../supabase/schema.sql).
+3. Under **Authentication → Users**, create your personal user account (email magic link or email + password). Copy your user's **UUID** (`AUTHORIZED_USER_ID`).
+4. Under **Authentication → URL Configuration**, add your GitHub Pages URL (e.g. `https://<username>.github.io/save365/`) to **Redirect URLs** so magic-link login works cleanly.
+5. Run [supabase/rls_verification.sql](../supabase/rls_verification.sql) and verify:
+   - All 6 tables have `rowsecurity = true`.
+   - `anon` has **0** privileges on private tables.
+   - `process_email_reply_tx` is executable **only** by `service_role`.
+6. Optional: test cross-user isolation by creating a second throwaway test user and executing the commented `BEGIN; ... ROLLBACK;` block in `rls_verification.sql`.
+
+---
+
+## 3. Frontend & GitHub Pages Deployment
+
+1. Create a **separate** GitHub repository for Save365 (after deciding public vs private; note GitHub Pages on free personal accounts requires a **public** repo — never commit secrets or personal savings data!).
+2. Configure the live public frontend config (only `SUPABASE_URL` and `SUPABASE_ANON_KEY`, with `DEMO_MODE: false`):
+   - Either edit a deployment copy of `js/config.example.js` (never put `service_role` or `NVIDIA_API_KEY`),
+   - Or swap `<script src="./js/config.example.js"></script>` to load `./js/config.js` produced by a GitHub Actions workflow using repository **Variables** (not Secrets, because frontend code is public to visitors).
+3. Enable **Settings → Pages → Deploy from branch (`main` / root)**.
+4. Note: Because personal savings live exclusively in Supabase behind Auth + RLS, a public GitHub Pages site exposes only static app code — **zero personal savings data**.
+5. **Clickjacking Header Limitation:** GitHub Pages does not let you configure custom HTTP response headers, and browsers ignore `frame-ancestors` inside `<meta http-equiv="Content-Security-Policy">`. Clickjacking protection (`Content-Security-Policy: frame-ancestors 'none'` / `X-Frame-Options: DENY`) is **not** enforced on GitHub Pages; if you need it, host behind a platform that supports custom response headers (e.g., Cloudflare Pages, Netlify, Vercel, or a reverse proxy).
+
+---
+
+## 4. Google Apps Script & Gmail Setup
+
+1. Create a new project at [script.google.com](https://script.google.com) and set timezone to **India Standard Time (`Asia/Kolkata`)**.
+2. Copy the files from `apps-script/`:
+   - `appsscript.json` (enable *Show "appsscript.json" manifest file in editor* in Project Settings)
+   - `Config.gs`, `EmailParser.gs`, `NvidiaClient.gs`, `SupabaseClient.gs`, `EmailService.gs`, `Code.gs`, `Triggers.gs`
+3. Under **Project Settings → Script Properties**, add (leave `SAVE365_AUTOMATION_ENABLED` as `false` until every check below passes):
+   - `SAVE365_AUTOMATION_ENABLED` — **`false`** (default safety gate; set to `true` only when supervised and ready to poll/send)
+   - `SUPABASE_URL` — your project URL
+   - `SUPABASE_SERVICE_ROLE_KEY` — from Supabase Project Settings → API
+   - `AUTHORIZED_USER_ID` — your Supabase Auth user UUID
+   - `AUTHORIZED_USER_EMAIL` — the exact Gmail address allowed to send reply commands
+   - `NVIDIA_API_KEY` — your NVIDIA NIM API key
+   - `DISPLAY_NAME` — e.g. `Arpit`
+   - `WEB_APP_URL` — your GitHub Pages URL
+4. **Sender Authentication & Header Provenance Limitation (No Auto-Deposits Enabled):**
+   - `From`, subject, Gmail thread ID, **and** a literal `mx.google.com` substring inside `GmailMessage.getHeader('Authentication-Results')` do **not** prove Gmail supplied that header or stripped attacker-supplied duplicate headers.
+   - `Save365EmailParser.TRUSTED_HEADER_PROVENANCE_VERIFIED` is hardcoded to `false` (not toggleable via Script Properties).
+   - **Current behavior:**
+     - Explicit `spf=fail`, `dkim=fail`, `dmarc=fail`, or unauthorized sender addresses are **hard-rejected** without queuing or replying.
+     - **ALL** other email replies claiming the authorized sender — **including seemingly aligned `mx.google.com; dmarc=pass` headers** — are routed exclusively to `pending_email_confirmations` (`status: 'pending_web_confirm'`) with **zero auto-recording** and **zero balance replies** by email. Confirm or dismiss them inside the signed-in website.
+   - Automatic email-to-DB deposits remain disabled in code until a documented trusted provenance channel (not string-matching `getHeader('Authentication-Results')`) is implemented and reviewed.
+4. **OAuth Permissions Requested** (minimal required set in `appsscript.json`):
+   - `https://www.googleapis.com/auth/gmail.modify` — read replies and apply `Save365/Processed` / `Save365/Rejected` labels (cannot permanently delete mail)
+   - `https://www.googleapis.com/auth/gmail.send` — send reminders, confirmations, clarifications, and summaries
+   - `https://www.googleapis.com/auth/script.external_request` — call Supabase REST/RPC and NVIDIA NIM API
+   - `https://www.googleapis.com/auth/script.scriptapp` — install/manage time-driven triggers
+5. **Sender/Recipient Reliability Note:**
+   - Recommended: run Apps Script on a **dedicated sender Gmail** (e.g. `save365.bot@gmail.com`) and set `AUTHORIZED_USER_EMAIL` to your personal Gmail (`you@gmail.com`). That guarantees clean `From:` headers, SPF/DKIM authentication headers, and no self-reply loops.
+   - Single-mailbox (self-to-self) mode works too, because `checkEmailReplies()` skips outbound non-`Re:` messages, but it is less clean for thread routing and header checks.
+
+---
+
+## 5. NVIDIA NIM Model Discovery & Endpoint Verification
+
+Because external authenticated API calls were intentionally blocked during local implementation, **no live NVIDIA model has been selected yet**.
+
+After saving `NVIDIA_API_KEY` in Script Properties:
+1. Run `discoverAndPrintNvidiaModels()` in the Apps Script editor.
+2. Review the execution log output:
+   - It calls `GET https://integrate.api.nvidia.com/v1/models`.
+   - It filters out embedding/vision/audio/safety models and ranks lightweight multilingual chat/instruct models suitable for English, Hindi, and Hinglish (e.g., 3B–9B instruct models).
+   - It **probes** `POST /v1/chat/completions` on the top candidates until one returns HTTP `200`.
+3. Copy the verified `selectedModel` ID into the `NVIDIA_MODEL` Script Property.
+4. Keep `NVIDIA_MODEL` configurable — if NVIDIA deprecates or rate-limits that model later, re-run `discoverAndPrintNvidiaModels()` and update the property. If NVIDIA is down or key is removed, `Save365EmailParser.parseReplyDeterministic()` automatically takes over.
+
+---
+
+## 6. Reminder Schedule & Timing Limitations
+
+Run `installTriggers()` once in Apps Script to register:
+
+| Target Time (IST) | Handler | Purpose |
+| --- | --- | --- |
+| Daily ~10:30 AM | `sendDailyMorningReminder` | Daily suggestion & progress |
+| Every 5 minutes | `checkEmailReplies` | Poll replies, parse, transact, confirm |
+| Daily ~9:00 PM | `sendEveningReminder` | Nudge **only if** 0 deposits recorded today |
+| Sunday ~8:00 PM | `sendWeeklySummary` | Weekly savings summary |
+| Daily ~8:30 PM | `sendMonthlySummaryIfLastDay` | Fires summary **only** on last day of month |
+| On crossing threshold | `processIncomingMessage` | Milestones at 10%, 25%, 50%, 75%, 100% |
+
+**Known Google Apps Script Limitations:**
+- Time-driven triggers have roughly **±15 minutes** execution jitter; exact wall-clock 10:30:00 AM is not guaranteed.
+- Reply polling runs every **5 minutes** (not instant push); expect 1–7 minutes from reply send to confirmation email.
+- Daily Apps Script trigger quotas on free personal Gmail accounts easily accommodate this schedule (1 morning + 1 evening + 1 monthly check + 288 5-min polls is ~291 invocations/day; ensure execution stays fast — short polls with no matching threads take < 1 second).
+- Duplicate notifications are strictly prevented by the Supabase `notification_log` `UNIQUE (user_id, notification_type, period_key)` constraint.
+- **Gmail / DB Crash Ambiguity (No Exactly-Once Email Delivery):** Because Gmail and Supabase do not share a distributed two-phase commit transaction, **exactly-once email delivery cannot be guaranteed across crashes**. Save365 uses a **claim-before-send** strategy:
+  - If the script crashes or the network resets *after* `notification_log` claims the slot, status remains `claimed` (or becomes `unknown_delivery` if an exception is caught).
+  - Retries will **not** re-send that slot (preventing duplicate email spam), even if the original send failed before Gmail accepted it. Review `claimed` / `unknown_delivery` rows in `notification_log` manually if a scheduled email did not arrive.
+  - The same boundary applies to confirmation/clarification replies after `process_email_reply_tx` commits: DB state is authoritative even if a confirmation email fails to deliver.
+
+---
+
+## 7. Live Verification Checklist (Post-Deployment)
+
+- [ ] Website login works via Supabase Auth and displays only your rows.
+- [ ] Anonymous `curl` to `/rest/v1/challenge_deposits` returns empty or `401/403`.
+- [ ] Record a deposit on website → appears in Supabase & persists across reload.
+- [ ] Run `discoverAndPrintNvidiaModels()` → save verified `NVIDIA_MODEL`.
+- [ ] Run `sendDailyMorningReminder()` → receive email and verify `reminder_threads` row exists.
+- [ ] Reply `"Today savings 23 rs."` (even with seemingly aligned `mx.google.com; dmarc=pass` headers) → verify **NO** deposit is auto-recorded and **NO** balance email is sent; verify a row is created in `pending_email_confirmations` with `verification_reason = 'unverified_header_provenance'`.
+- [ ] Sign into the website and confirm the pending ₹23 suggestion → verify deposit records atomically through `resolve_pending_email_confirmation`, tile turns green, and immutable `activity_log` records it.
+- [ ] Reply `"Done"` on a reminder thread → verify it queues **that thread's** `suggested_amount` in `pending_email_confirmations` (not auto-recorded).
+- [ ] Reply `"Saved 12 and 35 today."` → verify both appear as a single pending confirmation; confirming records both atomically (all-or-nothing).
+- [ ] Reply `"I will save 50 tomorrow"`, `"Didn't save today"`, `"Should I save 100?"`, `"Maybe 20 or 30"` → zero DB deposits added and zero pending confirmations created.
+- [ ] Reply from an unauthorized email address or with `spf=fail`/`dkim=fail`/`dmarc=fail` → hard-rejected & labeled `Save365/Rejected` (not queued).
+- [ ] Verify automated deposits cannot be turned on by `SAVE365_AUTOMATION_ENABLED` alone while `TRUSTED_HEADER_PROVENANCE_VERIFIED === false`.
+- [ ] Test mobile (Chrome/Safari) installability & responsive layout.

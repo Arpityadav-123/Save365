@@ -1,0 +1,14 @@
+# Local secrets & environment configuration (NEVER commit real keys)
+.env
+.env.*
+js/config.js
+.clasp.json
+.clasprc.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+node_modules/

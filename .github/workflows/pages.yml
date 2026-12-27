@@ -1,0 +1,84 @@
+name: Deploy Save365 Static Site to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Assemble public static bundle (excludes apps-script, supabase, tests, docs, tools)
+        run: |
+          mkdir -p _site/css _site/js _site/assets
+          cp index.html manifest.webmanifest sw.js _site/
+          cp css/styles.css _site/css/
+          cp js/config.example.js js/domain.js js/storage.js js/ui.js js/app.js _site/js/
+          cp assets/* _site/assets/
+
+      - name: Generate public js/config.js from repository Variables (NEVER Secrets / service_role)
+        env:
+          PUBLIC_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          PUBLIC_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const url = String(process.env.PUBLIC_SUPABASE_URL || "").trim();
+            const key = String(process.env.PUBLIC_SUPABASE_ANON_KEY || "").trim();
+            if (/^sb_secret_/i.test(key)) {
+              console.error("REFUSED: sb_secret_* must never be placed in public frontend config.");
+              process.exit(1);
+            }
+            const parts = key.split(".");
+            if (parts.length === 3) {
+              try {
+                const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+                if (String(payload.role || "").toLowerCase() === "service_role") {
+                  console.error("REFUSED: service_role JWT must never be placed in public frontend config.");
+                  process.exit(1);
+                }
+              } catch (_) {}
+            }
+            const live = url.startsWith("https://") && key.length > 20;
+            const out = [
+              "/* Generated at deploy time from public repository Variables. */",
+              "window.SAVE365_CONFIG = Object.freeze(" + JSON.stringify({
+                DEMO_MODE: !live,
+                SUPABASE_URL: live ? url : "",
+                SUPABASE_ANON_KEY: live ? key : "",
+                APP_NAME: "Save365",
+                TIMEZONE: "Asia/Kolkata",
+                DEFAULT_DISPLAY_NAME: "Arpit"
+              }, null, 2) + ");"
+            ].join("\n") + "\n";
+            fs.writeFileSync("_site/js/config.js", out, "utf8");
+            console.log(live ? "Generated LIVE Supabase public config." : "Variables unset; generated DEMO_MODE config.");
+          '
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
