@@ -954,12 +954,12 @@ input:focus, select:focus, button:focus-visible {
   }
 
   .manual-form {
-    grid-template-columns: 120px 145px 1fr auto;
+    grid-template-columns: 1fr 1fr;
   }
 
   .manual-form input[type="text"],
   .manual-form button[type="submit"] {
-    grid-column: auto;
+    grid-column: 1 / -1;
   }
 
   .form-grid {

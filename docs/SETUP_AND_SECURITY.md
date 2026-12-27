@@ -35,15 +35,21 @@ This guide lists every manual step required to take the local Save365 build live
 
 ---
 
-## 3. Frontend & GitHub Pages Deployment
+## 3. Frontend Hosting (Cloudflare Workers Active / GitHub Pages Alternative)
 
-1. Create a **separate** GitHub repository for Save365 (after deciding public vs private; note GitHub Pages on free personal accounts requires a **public** repo — never commit secrets or personal savings data!).
-2. Configure the live public frontend config (only `SUPABASE_URL` and `SUPABASE_ANON_KEY`, with `DEMO_MODE: false`):
-   - Either edit a deployment copy of `js/config.example.js` (never put `service_role` or `NVIDIA_API_KEY`),
-   - Or swap `<script src="./js/config.example.js"></script>` to load `./js/config.js` produced by a GitHub Actions workflow using repository **Variables** (not Secrets, because frontend code is public to visitors).
-3. Enable **Settings → Pages → Deploy from branch (`main` / root)**.
-4. Note: Because personal savings live exclusively in Supabase behind Auth + RLS, a public GitHub Pages site exposes only static app code — **zero personal savings data**.
-5. **Clickjacking Header Limitation:** GitHub Pages does not let you configure custom HTTP response headers, and browsers ignore `frame-ancestors` inside `<meta http-equiv="Content-Security-Policy">`. Clickjacking protection (`Content-Security-Policy: frame-ancestors 'none'` / `X-Frame-Options: DENY`) is **not** enforced on GitHub Pages; if you need it, host behind a platform that supports custom response headers (e.g., Cloudflare Pages, Netlify, Vercel, or a reverse proxy).
+- **Active Free Host — Cloudflare Workers Static Assets:**
+  - Repository: `https://github.com/Arpityadav-123/Save365`
+  - Live URL: `https://save365.yadavarpit1819.workers.dev/`
+  - Build command: `node tools/build_site.js` (outputs only public frontend files into `_site/`, excluding `apps-script/`, `supabase/`, `tests/`, `docs/`, `tools/`, and local `js/config.js`).
+  - Deploy command: `npx wrangler deploy` (configured via [wrangler.jsonc](../wrangler.jsonc) to serve `./_site`).
+  - Build variables: `SUPABASE_URL` and public `SUPABASE_ANON_KEY` (publishable/`anon` key ONLY — never `sb_secret_*` or `service_role`).
+  - Security headers: [_headers](../_headers) sets `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Cache-Control: no-store` on `/js/config.js`.
+  - Add `https://save365.yadavarpit1819.workers.dev/` to Supabase → **Authentication → URL Configuration → Redirect URLs** (and Site URL).
+
+- **Alternative — GitHub Pages** (requires GitHub Actions without billing holds):
+  1. In **Settings → Secrets and variables → Actions → Variables** (not Secrets), add `SUPABASE_URL` and public `SUPABASE_ANON_KEY`.
+  2. Enable **Settings → Pages → Source: GitHub Actions** (uses `.github/workflows/pages.yml`).
+  3. **Clickjacking Header Limitation:** GitHub Pages ignores `_headers` and cannot set custom HTTP response headers; browsers ignore `frame-ancestors` inside `<meta http-equiv="Content-Security-Policy">`. Clickjacking protection is **not** enforced on GitHub Pages.
 
 ---
 
