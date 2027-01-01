@@ -68,13 +68,18 @@ This guide lists every manual step required to take the local Save365 build live
    - `NVIDIA_API_KEY` — your NVIDIA NIM API key
    - `DISPLAY_NAME` — e.g. `Arpit`
    - `WEB_APP_URL` — your GitHub Pages URL
-4. **Sender Authentication & Header Provenance Limitation (No Auto-Deposits Enabled):**
-   - `From`, subject, Gmail thread ID, **and** a literal `mx.google.com` substring inside `GmailMessage.getHeader('Authentication-Results')` do **not** prove Gmail supplied that header or stripped attacker-supplied duplicate headers.
-   - `Save365EmailParser.TRUSTED_HEADER_PROVENANCE_VERIFIED` is hardcoded to `false` (not toggleable via Script Properties).
-   - **Current behavior:**
-     - Explicit `spf=fail`, `dkim=fail`, `dmarc=fail`, or unauthorized sender addresses are **hard-rejected** without queuing or replying.
-     - **ALL** other email replies claiming the authorized sender — **including seemingly aligned `mx.google.com; dmarc=pass` headers** — are routed exclusively to `pending_email_confirmations` (`status: 'pending_web_confirm'`) with **zero auto-recording** and **zero balance replies** by email. Confirm or dismiss them inside the signed-in website.
-   - Automatic email-to-DB deposits remain disabled in code until a documented trusted provenance channel (not string-matching `getHeader('Authentication-Results')`) is implemented and reviewed.
+4. **Sender Authentication & Per-Reminder Secret Reply Tokens (Option 1):**
+   - `From`, subject, Gmail thread ID, **and** a literal `mx.google.com` substring inside `GmailMessage.getHeader('Authentication-Results')` do **not** prove Gmail supplied that header; `TRUSTED_HEADER_PROVENANCE_VERIFIED` remains hardcoded `false`.
+   - Instead, each morning/evening reminder email embeds a random 128-bit **Reply Ref** token (`S365-XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX`, valid **48 hours**), and Supabase stores **only its SHA-256 hash** (`reminder_threads.reply_token_hash`, added via `supabase/migrations/20270101_add_reply_tokens.sql`).
+   - **Auto-deposit triggers ONLY when ALL of the following pass together:**
+     1. Exact authorized sender email (from `AUTHORIZED_USERS_JSON` allowlist or single-user config; duplicate emails fail closed).
+     2. Zero explicit `spf=fail` / `dkim=fail` / `dmarc=fail` verdicts.
+     3. Cross-user thread check (`reminder_threads.user_id === targetUserId`).
+     4. Verified `In-Reply-To`/`References` exact match to stored `rfc_message_id`.
+     5. Constant-time SHA-256 match of the `Reply Ref` token in the reply body (within 48 h expiry).
+     6. Deterministic/AI-validated deposit intent and atomic `process_email_reply_tx` commit (confirmation sent **only** after DB commit).
+   - **Any missing, mismatched, or expired token** routes the reply safely to `pending_email_confirmations` (zero auto-record, zero balance leak).
+   - **Honest trade-off:** Forwarding a reminder email exposes its 48-hour Reply Ref token to the recipient of the forward (still guarded by matching sender email, thread, `In-Reply-To`, fail-verdict rejection, and atomic DB validation).
 4. **OAuth Permissions Requested** (minimal required set in `appsscript.json`):
    - `https://www.googleapis.com/auth/gmail.modify` — read replies and apply `Save365/Processed` / `Save365/Rejected` labels (cannot permanently delete mail)
    - `https://www.googleapis.com/auth/gmail.send` — send reminders, confirmations, clarifications, and summaries

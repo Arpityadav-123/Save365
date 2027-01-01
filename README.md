@@ -59,7 +59,7 @@ flowchart LR
 ```bash
 node --test tests/*.test.js
 ```
-Latest local run: **44 passed, 0 failed**.
+Latest local run: **46 passed, 0 failed**.
 
 To preview locally:
 ```bash

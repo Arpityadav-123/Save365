@@ -85,7 +85,7 @@ var Save365EmailService = (function () {
     return list[0];
   }
 
-  function buildMorningReminderEmail(name, suggestedAmount, stats, motivationLine, webAppUrl) {
+  function buildMorningReminderEmail(name, suggestedAmount, stats, motivationLine, webAppUrl, replyToken) {
     var safeName = String(name || 'Saver');
     var subject = 'Save365 Daily Reminder — Suggesting ' + formatINR(suggestedAmount);
     var lines = [
@@ -105,6 +105,7 @@ var Save365EmailService = (function () {
       'Simply reply with the amount you saved today (for example: "Today saved 23 rupees", "Aaj 48 rupaye save kiye", or "Done").'
     ];
     if (webAppUrl) lines.push('', 'Open Save365: ' + webAppUrl);
+    if (replyToken) lines.push('', 'Reply Ref: ' + replyToken);
     return {
       subject: subject,
       body: lines.join('\n')
@@ -144,20 +145,22 @@ var Save365EmailService = (function () {
     };
   }
 
-  function buildEveningReminderEmail(name, suggestedAmount, stats) {
+  function buildEveningReminderEmail(name, suggestedAmount, stats, replyToken) {
+    var lines = [
+      'Hi ' + String(name || 'Saver') + ',',
+      '',
+      'No savings were recorded today yet. Suggested amount: ' + formatINR(suggestedAmount) + '.',
+      '',
+      'Total saved: ' + formatINR(stats.totalSaved),
+      'Remaining: ' + formatINR(stats.remaining),
+      'Completed: ' + stats.completedCount + '/365',
+      '',
+      'Reply with the amount you saved, or "Done" to save ' + formatINR(suggestedAmount) + '.'
+    ];
+    if (replyToken) lines.push('', 'Reply Ref: ' + replyToken);
     return {
       subject: 'Save365 Evening Check-in — Still time to save today',
-      body: [
-        'Hi ' + String(name || 'Saver') + ',',
-        '',
-        'No savings were recorded today yet. Suggested amount: ' + formatINR(suggestedAmount) + '.',
-        '',
-        'Total saved: ' + formatINR(stats.totalSaved),
-        'Remaining: ' + formatINR(stats.remaining),
-        'Completed: ' + stats.completedCount + '/365',
-        '',
-        'Reply with the amount you saved, or "Done" to save ' + formatINR(suggestedAmount) + '.'
-      ].join('\n')
+      body: lines.join('\n')
     };
   }
 

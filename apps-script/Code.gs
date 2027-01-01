@@ -158,16 +158,28 @@ var Save365Core = (function () {
       deps.fetchFn
     );
 
-    // 5b. Unconditional provenance gate (NOT toggleable by SAVE365_AUTOMATION_ENABLED or any config):
-    //     Because GmailMessage.getHeader('Authentication-Results') provenance and duplicate-header
-    //     stripping are not guaranteed, ALL email replies (including seemingly aligned `mx.google.com`
-    //     headers) must route to authenticated website confirmation — never auto-record or leak balances.
-    var trustedProvenanceAvailable =
-      parser.TRUSTED_HEADER_PROVENANCE_VERIFIED === true &&
-      authCheck.alignedPass === true &&
-      threadCheck.verified === true;
-    if (!trustedProvenanceAvailable) {
-      var verificationReason = !authCheck.alignedPass ? authCheck.reason : threadCheck.reason;
+    // 5b. Option 1 Verification Gate:
+    //     Header provenance (`TRUSTED_HEADER_PROVENANCE_VERIFIED`) remains FALSE — literal
+    //     `mx.google.com` header strings are never trusted on their own.
+    //     Auto-deposit & email replies require BOTH:
+    //       1. Verified reminder-thread mapping (stored gmail_thread_id + exact In-Reply-To/References rfc_message_id)
+    //       2. Valid, non-expired per-reminder secret Reply Ref token (constant-time SHA-256 match)
+    //     Otherwise route strictly to authenticated website confirmation with zero balance leak!
+    var tokenCheck =
+      typeof parser.verifyReplyToken === 'function'
+        ? parser.verifyReplyToken(msgCtx.plainBody, thread, deps.sha256HexFn, deps.nowMs)
+        : { verified: false, reason: 'missing_reply_token' };
+    var replyVerified =
+      (threadCheck.verified === true && tokenCheck.verified === true) ||
+      (parser.TRUSTED_HEADER_PROVENANCE_VERIFIED === true &&
+        authCheck.alignedPass === true &&
+        threadCheck.verified === true);
+    if (!replyVerified) {
+      var verificationReason = !threadCheck.verified
+        ? threadCheck.reason
+        : !tokenCheck.verified
+          ? tokenCheck.reason
+          : authCheck.reason;
       var candidateAmounts = [];
       if (classification.intent === 'record_deposit') {
         candidateAmounts = classification.amounts.filter(function (n) {
@@ -471,11 +483,23 @@ var Save365Core = (function () {
 
     var suggested = emailSvc.suggestPending(stats, profile.preferred_mode || 'sequential', null, deps.rngFn);
     var motivation = nvidia.generateMotivationLine(kind, stats, cfg, deps.fetchFn);
+    var parser = deps.parser || (typeof Save365EmailParser !== 'undefined' ? Save365EmailParser : null);
+    var isReplyableReminder = kind === 'daily_morning' || kind === 'daily_evening';
+    var replyToken = null;
+    var replyTokenHash = null;
+    var replyTokenExpiresAt = null;
+    if (isReplyableReminder && parser && typeof parser.generateReplyToken === 'function') {
+      replyToken = parser.generateReplyToken(deps.randomTokenHexFn);
+      replyTokenHash = parser.sha256Hex(replyToken, deps.sha256HexFn);
+      var baseNow = typeof deps.nowMs === 'number' ? deps.nowMs : Date.now();
+      replyTokenExpiresAt = new Date(baseNow + 48 * 60 * 60 * 1000).toISOString();
+    }
+
     var mail;
     if (kind === 'daily_morning') {
-      mail = emailSvc.buildMorningReminderEmail(name, suggested, stats, motivation, cfg.webAppUrl);
+      mail = emailSvc.buildMorningReminderEmail(name, suggested, stats, motivation, cfg.webAppUrl, replyToken);
     } else if (kind === 'daily_evening') {
-      mail = emailSvc.buildEveningReminderEmail(name, suggested, stats);
+      mail = emailSvc.buildEveningReminderEmail(name, suggested, stats, replyToken);
     } else {
       mail = emailSvc.buildSummaryEmail(name, kind, stats, motivation);
     }
@@ -507,6 +531,8 @@ var Save365Core = (function () {
         rfc_message_id: sentInfo.rfcMessageId || null,
         suggested_amount: suggested,
         reminder_type: kind,
+        reply_token_hash: replyTokenHash,
+        reply_token_expires_at: replyTokenExpiresAt,
         sent_date: todayISO
       });
     }

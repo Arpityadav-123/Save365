@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const Parser = require('../apps-script/EmailParser.gs');
 const Nvidia = require('../apps-script/NvidiaClient.gs');
 const EmailSvc = require('../apps-script/EmailService.gs');
@@ -123,6 +124,7 @@ function makeFixture(seed) {
     nvidia: Nvidia,
     emailSvc: EmailSvc,
     todayISO: '2026-12-25',
+    sha256HexFn: (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex'),
     rngFn: () => 0,
     sendReplyFn: (threadId, to, subject, body) => sentEmails.push({ kind: 'reply', threadId, to, subject, body }),
     sendNewEmailFn: (to, subject, body) => {
@@ -151,7 +153,7 @@ test('forged same-host mx.google.com/dmarc=pass header MUST NOT auto-record or l
   }, deps);
 
   assert.equal(out.status, 'pending_web_confirm');
-  assert.equal(out.reason, 'unverified_header_provenance');
+  assert.equal(out.reason, 'missing_stored_reply_token');
   assert.deepEqual(out.candidateAmounts, [23]);
   assert.equal(out.replySent, false);
   assert.equal(db.state.deposits.length, countBefore);
@@ -212,7 +214,7 @@ test('missing headers, mismatched RFC Message-ID, unaligned headers, and unrelat
     plainBody: 'Saved 27 today'
   }, deps);
   assert.equal(missingAuth.status, 'pending_web_confirm');
-  assert.equal(missingAuth.reason, 'auth_header_missing');
+  assert.equal(missingAuth.reason, 'missing_stored_reply_token');
 
   const untrustedHost = Core.processIncomingMessage({
     gmailMessageId: 'msg-fake-host',
@@ -223,7 +225,7 @@ test('missing headers, mismatched RFC Message-ID, unaligned headers, and unrelat
     plainBody: 'Saved 32 today'
   }, deps);
   assert.equal(untrustedHost.status, 'pending_web_confirm');
-  assert.equal(untrustedHost.reason, 'untrusted_authserv_id');
+  assert.equal(untrustedHost.reason, 'missing_stored_reply_token');
 
   const unrelated = Core.processIncomingMessage({
     gmailMessageId: 'msg-unrelated',
@@ -234,7 +236,7 @@ test('missing headers, mismatched RFC Message-ID, unaligned headers, and unrelat
     plainBody: 'Saved 34 today'
   }, deps);
   assert.equal(unrelated.status, 'pending_web_confirm');
-  assert.equal(unrelated.reason, 'unverified_header_provenance');
+  assert.equal(unrelated.reason, 'unrecognized_thread');
 
   assert.equal(db.state.deposits.some((d) => [27, 32, 34].includes(d.amount)), false);
   assert.equal(sentEmails.length, 0);

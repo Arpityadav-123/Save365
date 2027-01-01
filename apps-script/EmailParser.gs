@@ -234,6 +234,107 @@ var Save365EmailParser = (function () {
     return tokens;
   }
 
+  var REPLY_TOKEN_REGEX = /\b(S365-(?:[0-9A-F]{8}-){3}[0-9A-F]{8})\b/i;
+
+  function toHexBytes(bytes) {
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) {
+      var b = bytes[i] < 0 ? bytes[i] + 256 : bytes[i];
+      out += ('0' + b.toString(16)).slice(-2);
+    }
+    return out;
+  }
+
+  /**
+   * Generate a 128-bit cryptographic per-reminder reply token (S365-XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX).
+   */
+  function generateReplyToken(customRandomHexFn) {
+    var hex = '';
+    if (typeof customRandomHexFn === 'function') {
+      hex = String(customRandomHexFn()).replace(/[^0-9a-f]/gi, '').toUpperCase();
+    } else if (typeof Utilities !== 'undefined' && typeof Utilities.getUuid === 'function') {
+      // Combine two SecureRandom-backed UUIDv4s, then take 32 hex chars (128 bits)
+      hex = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').toUpperCase();
+    } else if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      var arr = new Uint8Array(16);
+      crypto.getRandomValues(arr);
+      hex = toHexBytes(arr).toUpperCase();
+    } else {
+      throw new Error('No cryptographically secure random generator available for reply token.');
+    }
+    if (hex.length < 32) {
+      throw new Error('Insufficient entropy returned for reply token.');
+    }
+    hex = hex.slice(0, 32);
+    return 'S365-' + hex.slice(0, 8) + '-' + hex.slice(8, 16) + '-' + hex.slice(16, 24) + '-' + hex.slice(24, 32);
+  }
+
+  /**
+   * Compute lowercase 64-char SHA-256 hex digest.
+   * Uses Apps Script Utilities.computeDigest by default, or caller-injected hash function in Node tests.
+   */
+  function sha256Hex(value, customSha256Fn) {
+    var str = String(value || '');
+    if (typeof customSha256Fn === 'function') {
+      return String(customSha256Fn(str)).toLowerCase();
+    }
+    if (typeof Utilities !== 'undefined' && typeof Utilities.computeDigest === 'function') {
+      var raw = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, str, Utilities.Charset.UTF_8);
+      return toHexBytes(raw).toLowerCase();
+    }
+    throw new Error('No SHA-256 implementation available.');
+  }
+
+  /**
+   * Constant-time string equality check for comparing SHA-256 hex digests.
+   */
+  function constantTimeEquals(a, b) {
+    var sa = String(a || '');
+    var sb = String(b || '');
+    if (sa.length !== sb.length || sa.length === 0) return false;
+    var diff = 0;
+    for (var i = 0; i < sa.length; i++) {
+      diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+    }
+    return diff === 0;
+  }
+
+  /**
+   * Extract Reply Ref token from the FULL raw email body (including quoted reminder).
+   * Returns normalized uppercase token or empty string.
+   */
+  function extractReplyToken(rawBody) {
+    var m = String(rawBody || '').match(REPLY_TOKEN_REGEX);
+    return m ? m[1].toUpperCase() : '';
+  }
+
+  /**
+   * Verify a reply's per-reminder secret token against the stored SHA-256 hash and expiry.
+   */
+  function verifyReplyToken(rawBody, threadRecord, customSha256Fn, nowMs) {
+    if (!threadRecord || !threadRecord.reply_token_hash) {
+      return { verified: false, reason: 'missing_stored_reply_token' };
+    }
+    var storedHash = String(threadRecord.reply_token_hash).toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(storedHash)) {
+      return { verified: false, reason: 'invalid_stored_reply_token' };
+    }
+    var expiresAt = threadRecord.reply_token_expires_at ? Date.parse(threadRecord.reply_token_expires_at) : NaN;
+    var refNow = typeof nowMs === 'number' ? nowMs : Date.now();
+    if (!isFinite(expiresAt) || refNow > expiresAt) {
+      return { verified: false, reason: 'reply_token_expired' };
+    }
+    var token = extractReplyToken(rawBody);
+    if (!token) {
+      return { verified: false, reason: 'missing_reply_token' };
+    }
+    var computedHash = sha256Hex(token, customSha256Fn);
+    if (!constantTimeEquals(computedHash, storedHash)) {
+      return { verified: false, reason: 'reply_token_mismatch' };
+    }
+    return { verified: true, reason: 'reply_token_pass' };
+  }
+
   /**
    * Strict reminder-thread verification.
    * Requires BOTH a stored reminder_threads row AND a stored RFC Message-ID that matches
@@ -510,6 +611,11 @@ var Save365EmailParser = (function () {
 
   return {
     TRUSTED_HEADER_PROVENANCE_VERIFIED: TRUSTED_HEADER_PROVENANCE_VERIFIED,
+    generateReplyToken: generateReplyToken,
+    sha256Hex: sha256Hex,
+    constantTimeEquals: constantTimeEquals,
+    extractReplyToken: extractReplyToken,
+    verifyReplyToken: verifyReplyToken,
     normalizeDigits: normalizeDigits,
     sanitizeUntrustedText: sanitizeUntrustedText,
     stripQuotedReply: stripQuotedReply,

@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const Storage = require('../js/storage.js');
 const Config = require('../apps-script/Config.gs');
 const Parser = require('../apps-script/EmailParser.gs');
@@ -151,6 +152,7 @@ test('Multi-user Core routes replies per user, blocks cross-user thread mismatch
     nvidia: Nvidia,
     emailSvc: EmailSvc,
     todayISO: '2027-01-01',
+    sha256HexFn: (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex'),
     sendReplyFn: () => { throw new Error('No balance email reply allowed'); },
     sendNewEmailFn: (to, subject, body) => {
       if (to === 'a@example.com') throw new Error('Simulated transient send failure for A');
