@@ -21,6 +21,7 @@
     calYear: 2026,
     calMonth: 11,
     deferredInstallPrompt: null,
+    authMode: 'signin',
     busy: false
   };
 
@@ -427,6 +428,31 @@
     });
 
     // Auth gate (only active in live Supabase mode)
+    function setAuthMode(mode) {
+      const target = mode === 'signup' && store && store.allowSelfSignup ? 'signup' : 'signin';
+      state.authMode = target;
+      const isSignup = target === 'signup';
+      document.getElementById('auth-title').textContent = isSignup ? 'Create your Save365 account' : 'Sign in to Save365';
+      document.getElementById('auth-subtitle').textContent = isSignup
+        ? 'You will get your own private dashboard, history, and settings.'
+        : 'Your savings data is private and protected by Supabase Row Level Security.';
+      document.getElementById('auth-name-field').classList.toggle('hidden', !isSignup);
+      document.getElementById('auth-magic-btn').classList.toggle('hidden', isSignup);
+      document.getElementById('auth-password-label').textContent = isSignup
+        ? 'Password (min. 8 characters)'
+        : 'Password (optional for magic link)';
+      document.getElementById('auth-password').setAttribute('autocomplete', isSignup ? 'new-password' : 'current-password');
+      document.getElementById('auth-submit-btn').textContent = isSignup ? 'Create Account' : 'Sign In';
+      document.getElementById('auth-status').textContent = '';
+      document.querySelectorAll('#auth-mode-tabs .pill').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.authMode === target);
+      });
+    }
+
+    document.querySelectorAll('#auth-mode-tabs .pill').forEach((btn) => {
+      btn.addEventListener('click', () => setAuthMode(btn.dataset.authMode));
+    });
+
     document.getElementById('auth-magic-btn').addEventListener('click', async () => {
       const email = document.getElementById('auth-email').value;
       const status = document.getElementById('auth-status');
@@ -446,11 +472,27 @@
       const password = document.getElementById('auth-password').value;
       const status = document.getElementById('auth-status');
       try {
-        const res = await store.signInWithPassword(email, password);
-        if (!res.ok) {
-          status.textContent = res.error;
-          return;
+        if (state.authMode === 'signup') {
+          const displayName = document.getElementById('auth-name').value;
+          const res = await store.signUpWithPassword(email, password, displayName, location.href.split('#')[0]);
+          if (!res.ok) {
+            status.textContent = res.error;
+            return;
+          }
+          if (res.requiresEmailConfirm) {
+            status.textContent = 'Account created! Check your inbox to confirm your email, then sign in.';
+            document.getElementById('auth-password').value = '';
+            return;
+          }
+        } else {
+          const res = await store.signInWithPassword(email, password);
+          if (!res.ok) {
+            status.textContent = res.error;
+            return;
+          }
         }
+        clearPrivateInMemoryState();
+        document.getElementById('auth-password').value = '';
         document.getElementById('auth-gate').classList.add('hidden');
         await refreshFromStore();
       } catch (err) {
@@ -503,6 +545,8 @@
 
     let callbackError = '';
     if (store.mode === 'supabase') {
+      const tabs = document.getElementById('auth-mode-tabs');
+      if (tabs) tabs.classList.toggle('hidden', !store.allowSelfSignup);
       const cb = store.consumeCallbackUrl(location.hash, location.search);
       if (cb.shouldCleanUrl) {
         history.replaceState(null, '', location.pathname + '#home');

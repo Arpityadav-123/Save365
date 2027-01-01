@@ -380,6 +380,7 @@
       this.mode = 'supabase';
       this.url = String(config.SUPABASE_URL || '').replace(/\/+$/, '');
       this.anonKey = validatePublicKeySanity(config.SUPABASE_ANON_KEY);
+      this.allowSelfSignup = Boolean(config.ALLOW_SELF_SIGNUP);
       this.fetchFn = opts.fetchFn || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
       this.storage = opts.storage || getDefaultStorage();
       this.todayFn = opts.todayFn || (() => Domain.getTodayISO());
@@ -626,11 +627,45 @@
         headers: this._headers(),
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
-          create_user: true,
+          create_user: this.allowSelfSignup,
           options: redirectTo ? { emailRedirectTo: redirectTo } : undefined
         })
       });
       return { ok: true };
+    }
+
+    async signUpWithPassword(email, password, displayName, redirectTo) {
+      if (!this.allowSelfSignup) {
+        return { ok: false, error: 'Self sign-up is disabled. Ask the owner to invite your email.' };
+      }
+      if (!Domain.isValidEmail(email)) {
+        return { ok: false, error: 'Please enter a valid email address.' };
+      }
+      if (typeof password !== 'string' || password.length < 8) {
+        return { ok: false, error: 'Password must be at least 8 characters long.' };
+      }
+      const cleanName = String(displayName || '').trim().slice(0, 60) || 'Saver';
+      const path = redirectTo
+        ? `/auth/v1/signup?redirect_to=${encodeURIComponent(redirectTo)}`
+        : '/auth/v1/signup';
+      const data = await this._request(path, {
+        method: 'POST',
+        headers: {
+          apikey: this.anonKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+          data: { display_name: cleanName }
+        })
+      });
+      // Auto-confirm ON returns access_token immediately; otherwise user must verify email first
+      if (data && data.access_token) {
+        this._saveSession(data);
+        return { ok: true, requiresEmailConfirm: false, user: this.session ? this.session.user : null };
+      }
+      return { ok: true, requiresEmailConfirm: true, user: (data && data.user) || data || null };
     }
 
     async signInWithPassword(email, password) {

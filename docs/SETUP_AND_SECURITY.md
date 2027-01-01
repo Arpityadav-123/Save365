@@ -126,7 +126,36 @@ Run `installTriggers()` once in Apps Script to register:
 
 ---
 
-## 7. Live Verification Checklist (Post-Deployment)
+## 7. Adding Additional Users (Multi-User Isolation)
+
+Every database table (`profiles`, `challenge_deposits`, `activity_log`, `pending_email_confirmations`, etc.) is isolated per user by Supabase RLS (`auth.uid() = user_id`), and `on_auth_user_created` auto-creates each user's own `profiles` row.
+
+### Website Sign-In / Sign-Up
+- **Private / Invite-only:** Set `ALLOW_SELF_SIGNUP: false` in `js/config.js` and disable **Allow new users to sign up** in Supabase Auth. Add the 2nd user under **Supabase Dashboard → Authentication → Users → Add user** (or **Send invitation**). Both users sign in on the same website URL and see completely separate dashboards.
+- **Self Sign-Up UI (enabled by default in `js/config.example.js`):** Keep `ALLOW_SELF_SIGNUP: true` in `js/config.js` (and ensure **Allow new users to sign up** is ON in Supabase Auth) to show the **Create Account** tab (display name + email + password min. 8 chars). Note: `sendMagicLink` respects `ALLOW_SELF_SIGNUP` via `create_user`.
+
+### Multi-User Apps Script Reminders & Reply Routing
+Choose **one** of these in **Apps Script → Project Settings → Script Properties**:
+1. **Explicit allowlist (recommended):** Set `AUTHORIZED_USERS_JSON`:
+   ```json
+   [
+     {"userId": "<USER_1_UUID>", "email": "user1@example.com", "displayName": "Arpit"},
+     {"userId": "<USER_2_UUID>", "email": "user2@example.com", "displayName": "Friend"}
+   ]
+   ```
+   Only explicitly listed users receive scheduled reminders or have email replies inspected.
+2. **All profiles (`MULTI_USER_MODE=true`):** Loads all rows from `public.profiles` (use **only** when self-signup is restricted!).
+
+**Isolation safeguards:**
+- Duplicate email addresses across two different `userId`s are dropped (fail closed — never misrouted).
+- If a reply arrives on a Gmail thread owned by a **different** `user_id`, it is hard-rejected (`cross_user_thread_mismatch`).
+- Each user's reminder preferences (`remind_daily_morning`, `remind_evening_nudge`, `remind_weekly_summary`, `remind_monthly_summary`) are honored independently.
+- `TRUSTED_HEADER_PROVENANCE_VERIFIED` remains hardcoded `false`: email replies queue into **that user's own** `pending_email_confirmations` (never auto-recorded).
+- Gmail/Apps Script free daily quotas still apply across all users combined (each user receives up to 2–3 outbound emails/day).
+
+---
+
+## 8. Live Verification Checklist (Post-Deployment)
 
 - [ ] Website login works via Supabase Auth and displays only your rows.
 - [ ] Anonymous `curl` to `/rest/v1/challenge_deposits` returns empty or `401/403`.

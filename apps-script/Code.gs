@@ -5,14 +5,58 @@
  * workflow can be tested deterministically in Node without touching live Gmail/Supabase/NVIDIA.
  */
 var Save365Core = (function () {
+  function resolveTargetUser(senderEmail, deps) {
+    var cfg = deps.cfg;
+    if (Array.isArray(deps.authorizedUsers)) {
+      var matches = [];
+      for (var i = 0; i < deps.authorizedUsers.length; i++) {
+        var u = deps.authorizedUsers[i];
+        if (u && String(u.email || '').trim().toLowerCase() === senderEmail) {
+          matches.push(u);
+        }
+      }
+      if (matches.length === 1) {
+        return {
+          ok: true,
+          userId: matches[0].userId,
+          email: senderEmail,
+          displayName: matches[0].displayName || cfg.displayName
+        };
+      }
+      if (matches.length > 1) {
+        return { ok: false, reason: 'ambiguous_duplicate_email' };
+      }
+      return { ok: false, reason: 'unauthorized_sender' };
+    }
+    // Single-user backward compatibility
+    if (senderEmail && cfg.authorizedUserEmail && senderEmail === cfg.authorizedUserEmail && cfg.authorizedUserId) {
+      return {
+        ok: true,
+        userId: cfg.authorizedUserId,
+        email: cfg.authorizedUserEmail,
+        displayName: cfg.displayName
+      };
+    }
+    return { ok: false, reason: 'unauthorized_sender' };
+  }
+
+  function scopedCfg(baseCfg, targetUser) {
+    return Object.assign({}, baseCfg, {
+      authorizedUserId: targetUser.userId,
+      authorizedUserEmail: targetUser.email,
+      displayName: targetUser.displayName || baseCfg.displayName
+    });
+  }
+
   /**
    * Process a single incoming Gmail message against strict security & idempotency rules.
+   * Supports both single-user (`cfg.authorizedUserId`) and multi-user (`deps.authorizedUsers`).
    *
    * Returns a structured outcome object describing what happened:
    *   { status, action, amounts?, replySent?, reason? }
    */
   function processIncomingMessage(msgCtx, deps) {
-    var cfg = deps.cfg;
+    var baseCfg = deps.cfg;
     var db = deps.db;
     var parser = deps.parser;
     var nvidia = deps.nvidia;
@@ -21,6 +65,28 @@ var Save365Core = (function () {
     var todayISO = deps.todayISO;
 
     var senderEmail = parser.extractSenderEmail(msgCtx.fromHeader);
+    var target = resolveTargetUser(senderEmail, deps);
+    if (!target.ok) {
+      // Log rejection only when a concrete single-user context exists (avoid writing orphan cross-user rows)
+      if (!Array.isArray(deps.authorizedUsers) && baseCfg.authorizedUserId) {
+        db.recordProcessedEmail({
+          user_id: baseCfg.authorizedUserId,
+          gmail_message_id: msgCtx.gmailMessageId,
+          gmail_thread_id: msgCtx.gmailThreadId,
+          sender_email: senderEmail || 'invalid',
+          auth_status: 'failed',
+          thread_verified: false,
+          intent: 'unauthorized_or_failed_auth',
+          parser_source: 'rejected',
+          raw_snippet: '',
+          status: 'rejected',
+          error_detail: target.reason
+        });
+      }
+      return { status: 'rejected', reason: target.reason, replySent: false };
+    }
+
+    var cfg = scopedCfg(baseCfg, target);
     var authCheck = parser.verifyAlignedGmailAuthentication(
       msgCtx.fromHeader,
       msgCtx.authResultsHeader,
@@ -43,6 +109,27 @@ var Save365Core = (function () {
         error_detail: authCheck.reason
       });
       return { status: 'rejected', reason: authCheck.reason, replySent: false };
+    }
+
+    // 1b. Strict cross-user thread isolation: if this Gmail thread belongs to ANOTHER user, hard-reject!
+    if (typeof db.getReminderThreadOwner === 'function') {
+      var threadOwner = db.getReminderThreadOwner(msgCtx.gmailThreadId);
+      if (threadOwner && threadOwner.user_id !== cfg.authorizedUserId) {
+        db.recordProcessedEmail({
+          user_id: cfg.authorizedUserId,
+          gmail_message_id: msgCtx.gmailMessageId,
+          gmail_thread_id: msgCtx.gmailThreadId,
+          sender_email: senderEmail,
+          auth_status: authCheck.authStatus,
+          thread_verified: false,
+          intent: 'cross_user_thread_mismatch',
+          parser_source: 'rejected',
+          raw_snippet: '',
+          status: 'rejected',
+          error_detail: 'cross_user_thread_mismatch'
+        });
+        return { status: 'rejected', reason: 'cross_user_thread_mismatch', replySent: false };
+      }
     }
 
     // 2. Duplicate message ID check BEFORE calling AI
@@ -429,9 +516,40 @@ var Save365Core = (function () {
     return { status: 'sent', kind: kind, periodKey: periodKey, suggestedAmount: suggested };
   }
 
+  /**
+   * Send scheduled notification safely to every resolved authorized user independently.
+   * One user's skip/error never blocks another user.
+   */
+  function sendScheduledNotificationForAllUsers(kind, deps) {
+    var users = Array.isArray(deps.authorizedUsers)
+      ? deps.authorizedUsers
+      : [
+          {
+            userId: deps.cfg.authorizedUserId,
+            email: deps.cfg.authorizedUserEmail,
+            displayName: deps.cfg.displayName
+          }
+        ];
+
+    var results = [];
+    for (var i = 0; i < users.length; i++) {
+      var u = users[i];
+      if (!u || !u.userId || !u.email) continue;
+      var userDeps = Object.assign({}, deps, { cfg: scopedCfg(deps.cfg, u) });
+      try {
+        var r = sendScheduledNotification(kind, userDeps);
+        results.push({ userId: u.userId, status: r.status, reason: r.reason || '' });
+      } catch (err) {
+        results.push({ userId: u.userId, status: 'error', reason: String(err && err.message ? err.message : err) });
+      }
+    }
+    return { kind: kind, userCount: results.length, results: results };
+  }
+
   return {
     processIncomingMessage: processIncomingMessage,
-    sendScheduledNotification: sendScheduledNotification
+    sendScheduledNotification: sendScheduledNotification,
+    sendScheduledNotificationForAllUsers: sendScheduledNotificationForAllUsers
   };
 })();
 

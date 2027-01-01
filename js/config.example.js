@@ -15,6 +15,7 @@ window.SAVE365_CONFIG = Object.freeze({
   SUPABASE_URL: '',       // e.g. 'https://your-project-ref.supabase.co'
   SUPABASE_ANON_KEY: '',  // Public anon key ONLY (RLS protects every row)
   APP_NAME: 'Save365',
+  ALLOW_SELF_SIGNUP: true, // Enabled so users can create their own private dashboard; set false for invite-only
   TIMEZONE: 'Asia/Kolkata',
   DEFAULT_DISPLAY_NAME: 'Arpit'
 });

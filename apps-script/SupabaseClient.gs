@@ -49,6 +49,25 @@ var Save365SupabaseClient = (function () {
       return data;
     }
 
+    function listProfiles() {
+      var rows = request(
+        '/rest/v1/profiles?select=user_id,display_name,email,preferred_mode,remind_daily_morning,remind_evening_nudge,remind_weekly_summary,remind_monthly_summary,remind_milestones',
+        'get'
+      );
+      return Array.isArray(rows) ? rows : [];
+    }
+
+    function getReminderThreadOwner(gmailThreadId) {
+      var rows = request(
+        '/rest/v1/reminder_threads?gmail_thread_id=eq.' +
+          encodeURIComponent(gmailThreadId) +
+          '&select=user_id,gmail_thread_id,rfc_message_id,suggested_amount&limit=2',
+        'get'
+      );
+      if (!Array.isArray(rows) || rows.length !== 1) return null;
+      return rows[0];
+    }
+
     function getProfileAndDeposits(userId) {
       var uid = encodeURIComponent(userId);
       var profiles = request('/rest/v1/profiles?user_id=eq.' + uid + '&select=*&limit=1', 'get');
@@ -158,6 +177,8 @@ var Save365SupabaseClient = (function () {
     }
 
     return {
+      listProfiles: listProfiles,
+      getReminderThreadOwner: getReminderThreadOwner,
       getProfileAndDeposits: getProfileAndDeposits,
       getReminderThread: getReminderThread,
       saveReminderThread: saveReminderThread,

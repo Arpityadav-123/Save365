@@ -40,9 +40,12 @@ function buildDeps_() {
   if (!check.ok) {
     throw new Error('Missing required Script Properties: ' + check.missing.join(', '));
   }
+  var db = Save365SupabaseClient.create(cfg);
+  var authorizedUsers = Save365Config.resolveAuthorizedUsers(cfg, db);
   return {
     cfg: cfg,
-    db: Save365SupabaseClient.create(cfg),
+    db: db,
+    authorizedUsers: authorizedUsers,
     parser: Save365EmailParser,
     nvidia: Save365NvidiaClient,
     emailSvc: Save365EmailService,
@@ -82,7 +85,7 @@ function sendDailyMorningReminder() {
   try {
     var deps = buildDeps_();
     if (!deps) return;
-    Save365Core.sendScheduledNotification('daily_morning', deps);
+    Logger.log(JSON.stringify(Save365Core.sendScheduledNotificationForAllUsers('daily_morning', deps)));
   } finally {
     lock.releaseLock();
   }
@@ -94,7 +97,7 @@ function sendEveningReminder() {
   try {
     var deps = buildDeps_();
     if (!deps) return;
-    Save365Core.sendScheduledNotification('daily_evening', deps);
+    Logger.log(JSON.stringify(Save365Core.sendScheduledNotificationForAllUsers('daily_evening', deps)));
   } finally {
     lock.releaseLock();
   }
@@ -106,7 +109,7 @@ function sendWeeklySummary() {
   try {
     var deps = buildDeps_();
     if (!deps) return;
-    Save365Core.sendScheduledNotification('weekly_summary', deps);
+    Logger.log(JSON.stringify(Save365Core.sendScheduledNotificationForAllUsers('weekly_summary', deps)));
   } finally {
     lock.releaseLock();
   }
@@ -119,7 +122,7 @@ function sendMonthlySummaryIfLastDay() {
   try {
     var deps = buildDeps_();
     if (!deps) return;
-    Save365Core.sendScheduledNotification('monthly_summary', deps);
+    Logger.log(JSON.stringify(Save365Core.sendScheduledNotificationForAllUsers('monthly_summary', deps)));
   } finally {
     lock.releaseLock();
   }
@@ -139,7 +142,11 @@ function checkEmailReplies() {
     // Per-message idempotency is strictly enforced by processed_emails (user_id, gmail_message_id).
     var query = 'newer_than:2d subject:("Save365 Daily Reminder" OR "Save365 Evening Check-in" OR "Save365 Weekly Summary" OR "Save365 Monthly Summary")';
     var threads = GmailApp.search(query, 0, 20);
-    var summary = { threadsFound: threads.length, repliesInspected: 0, outcomes: [] };
+    var authorizedEmails = {};
+    for (var u = 0; u < (deps.authorizedUsers || []).length; u++) {
+      authorizedEmails[String(deps.authorizedUsers[u].email || '').toLowerCase()] = true;
+    }
+    var summary = { authorizedUsers: (deps.authorizedUsers || []).length, threadsFound: threads.length, repliesInspected: 0, outcomes: [] };
 
     for (var i = 0; i < threads.length; i++) {
       var thread = threads[i];
@@ -176,7 +183,7 @@ function checkEmailReplies() {
         summary.outcomes.push({
           status: outcome.status,
           reason: outcome.reason || outcome.action || '',
-          senderMatchedAuthorized: Boolean(parsedSender && parsedSender === cfg.authorizedUserEmail),
+          senderMatchedAuthorized: Boolean(parsedSender && authorizedEmails[parsedSender]),
           hasInReplyTo: Boolean(inReplyTo),
           candidateAmounts: outcome.candidateAmounts || []
         });

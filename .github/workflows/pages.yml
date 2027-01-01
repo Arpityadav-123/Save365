@@ -36,11 +36,14 @@ jobs:
         env:
           PUBLIC_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           PUBLIC_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          PUBLIC_ALLOW_SELF_SIGNUP: ${{ vars.ALLOW_SELF_SIGNUP }}
         run: |
           node -e '
             const fs = require("fs");
             const url = String(process.env.PUBLIC_SUPABASE_URL || "").trim();
             const key = String(process.env.PUBLIC_SUPABASE_ANON_KEY || "").trim();
+            const allowSignupRaw = String(process.env.PUBLIC_ALLOW_SELF_SIGNUP || "true").trim().toLowerCase();
+            const allowSelfSignup = allowSignupRaw !== "false";
             if (/^sb_secret_/i.test(key)) {
               console.error("REFUSED: sb_secret_* must never be placed in public frontend config.");
               process.exit(1);
@@ -63,6 +66,7 @@ jobs:
                 SUPABASE_URL: live ? url : "",
                 SUPABASE_ANON_KEY: live ? key : "",
                 APP_NAME: "Save365",
+                ALLOW_SELF_SIGNUP: allowSelfSignup,
                 TIMEZONE: "Asia/Kolkata",
                 DEFAULT_DISPLAY_NAME: "Arpit"
               }, null, 2) + ");"

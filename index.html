@@ -337,22 +337,30 @@
       <div class="modal-backdrop"></div>
       <div class="modal-card">
         <h2 id="auth-title">Sign in to Save365</h2>
-        <p class="muted small">Your savings data is private and protected by Supabase Row Level Security.</p>
+        <p id="auth-subtitle" class="muted small">Your savings data is private and protected by Supabase Row Level Security.</p>
+        <div id="auth-mode-tabs" class="mode-pills hidden" role="group" aria-label="Authentication mode">
+          <button type="button" class="pill is-active" data-auth-mode="signin">Sign In</button>
+          <button type="button" class="pill" data-auth-mode="signup">Create Account</button>
+        </div>
         <form id="auth-form" novalidate>
+          <label id="auth-name-field" class="field hidden">
+            <span>Display Name</span>
+            <input id="auth-name" type="text" maxlength="60" autocomplete="name" placeholder="Your name">
+          </label>
           <label class="field">
             <span>Email Address</span>
             <input id="auth-email" type="email" autocomplete="email" required>
           </label>
           <label class="field">
-            <span>Password (optional for magic link)</span>
+            <span id="auth-password-label">Password (optional for magic link)</span>
             <input id="auth-password" type="password" autocomplete="current-password">
           </label>
           <div class="modal-actions">
             <button type="button" id="auth-magic-btn" class="btn btn-secondary">Send Magic Link</button>
-            <button type="submit" class="btn btn-primary">Sign In</button>
+            <button type="submit" id="auth-submit-btn" class="btn btn-primary">Sign In</button>
           </div>
         </form>
-        <p id="auth-status" class="muted small"></p>
+        <p id="auth-status" class="muted small" role="status" aria-live="polite"></p>
       </div>
     </div>
   </div>
